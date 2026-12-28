@@ -1,10 +1,23 @@
 import type { ComponentType } from 'react'
-import type { SettingsSection, SettingsPage } from '@/core/settings/lib/schema'
+import type { SettingsSection, SettingsPage, SettingsLink } from '@/core/settings/lib/registry'
 import type { DndCollection } from '@/core/dragndrop/types'
+import {
+  registerSection as regRegisterSection,
+  registerPage as regRegisterPage,
+  registerLink as regRegisterLink,
+  getSections as regGetSections,
+  getPages as regGetPages,
+  getLinks as regGetLinks,
+  clearSource as regClearSource,
+} from '@/core/settings/lib/registry'
 
 /**
  * Hook Registry — Central registry for plugin-registered extensions
  * Plugins register via hooks declared in their manifest
+ *
+ * Settings sections/pages/links are delegated to the unified settings
+ * registry (`src/core/settings/lib/registry.ts`). Widgets, nav items, and
+ * DnD collections remain here.
  */
 
 // Dashboard widget type
@@ -24,29 +37,12 @@ export interface NavItem {
   order?: number
 }
 
-/**
- * Settings link — a plugin-provided link rendered inside a settings section
- * (e.g. the Elvanto Sync plugin linking to its settings from the People
- * module settings section).
- */
-export interface SettingsLink {
-  /** Settings section id where the link should appear (e.g. 'people'). */
-  sectionId: string
-  /** Target settings section to navigate to. */
-  targetSectionId: string
-  /** Optional target settings page within the target section. */
-  targetPageId?: string
-  label: string
-  description?: string
-  order?: number
-}
+// SettingsLink is re-exported from the unified registry for backward compat
+export type { SettingsLink }
 
-// Internal storage
-const pluginSections: SettingsSection[] = []
-const pluginPages: SettingsPage[] = []
+// Internal storage — settings sections/pages/links now live in the unified registry
 const pluginWidgets: DashboardWidget[] = []
 const pluginNavItems: NavItem[] = []
-const pluginSettingsLinks: SettingsLink[] = []
 const pluginDndCollections: DndCollection[] = []
 
 // Track which plugin registered what (for debugging/unloading)
@@ -59,39 +55,39 @@ const pluginRegistrations = new Map<string, {
   dndCollections: string[]
 }>()
 
-/**
- * Register a settings section from a plugin
- */
-export function registerPluginSettingsSection(section: SettingsSection, pluginName: string): void {
-  const idx = pluginSections.findIndex((s) => s.id === section.id)
-  if (idx >= 0) {
-    // Idempotent under HMR: replace in place (last wins) instead of warning
-    pluginSections[idx] = section
-  } else {
-    pluginSections.push(section)
-    const reg = pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
-    reg.sections.push(section.id)
-    pluginRegistrations.set(pluginName, reg)
-  }
-  pluginSections.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+function getReg(pluginName: string) {
+  return pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
+}
+
+function setReg(pluginName: string, reg: { sections: string[]; pages: string[]; widgets: string[]; navItems: string[]; settingsLinks: string[]; dndCollections: string[] }) {
+  pluginRegistrations.set(pluginName, reg)
 }
 
 /**
- * Register a settings page from a plugin
+ * Register a settings section from a plugin.
+ * Delegates to the unified registry with source = pluginName.
+ */
+export function registerPluginSettingsSection(section: SettingsSection, pluginName: string): void {
+  regRegisterSection(section, pluginName)
+  const reg = getReg(pluginName)
+  if (!reg.sections.includes(section.id)) {
+    reg.sections.push(section.id)
+    setReg(pluginName, reg)
+  }
+}
+
+/**
+ * Register a settings page from a plugin.
+ * Delegates to the unified registry with source = pluginName.
  */
 export function registerPluginSettingsPage(page: SettingsPage, pluginName: string): void {
+  regRegisterPage(page, pluginName)
   const key = `${page.sectionId}/${page.id}`
-  const idx = pluginPages.findIndex((p) => p.sectionId === page.sectionId && p.id === page.id)
-  if (idx >= 0) {
-    // Idempotent under HMR: replace in place (last wins) instead of warning
-    pluginPages[idx] = page
-  } else {
-    pluginPages.push(page)
-    const reg = pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
+  const reg = getReg(pluginName)
+  if (!reg.pages.includes(key)) {
     reg.pages.push(key)
-    pluginRegistrations.set(pluginName, reg)
+    setReg(pluginName, reg)
   }
-  pluginPages.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 }
 
 /**
@@ -100,13 +96,12 @@ export function registerPluginSettingsPage(page: SettingsPage, pluginName: strin
 export function registerPluginDashboardWidget(widget: DashboardWidget, pluginName: string): void {
   const idx = pluginWidgets.findIndex((w) => w.id === widget.id)
   if (idx >= 0) {
-    // Idempotent under HMR: replace in place (last wins) instead of warning
     pluginWidgets[idx] = widget
   } else {
     pluginWidgets.push(widget)
-    const reg = pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
+    const reg = getReg(pluginName)
     reg.widgets.push(widget.id)
-    pluginRegistrations.set(pluginName, reg)
+    setReg(pluginName, reg)
   }
 }
 
@@ -116,33 +111,28 @@ export function registerPluginDashboardWidget(widget: DashboardWidget, pluginNam
 export function registerPluginNavItem(item: NavItem, pluginName: string): void {
   const idx = pluginNavItems.findIndex((n) => n.id === item.id)
   if (idx >= 0) {
-    // Idempotent under HMR: replace in place (last wins) instead of warning
     pluginNavItems[idx] = item
   } else {
     pluginNavItems.push(item)
-    const reg = pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
+    const reg = getReg(pluginName)
     reg.navItems.push(item.id)
-    pluginRegistrations.set(pluginName, reg)
+    setReg(pluginName, reg)
   }
   pluginNavItems.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 }
 
 /**
- * Register a settings link from a plugin (rendered inside a settings section)
+ * Register a settings link from a plugin (rendered inside a settings section).
+ * Delegates to the unified registry with source = pluginName.
  */
 export function registerPluginSettingsLink(link: SettingsLink, pluginName: string): void {
+  regRegisterLink(link, pluginName)
   const key = `${link.sectionId}/${link.targetSectionId}/${link.targetPageId ?? ''}`
-  const idx = pluginSettingsLinks.findIndex((l) => l.sectionId === link.sectionId && l.targetSectionId === link.targetSectionId && l.targetPageId === link.targetPageId)
-  if (idx >= 0) {
-    // Idempotent under HMR: replace in place (last wins) instead of warning
-    pluginSettingsLinks[idx] = link
-  } else {
-    pluginSettingsLinks.push(link)
-    const reg = pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
+  const reg = getReg(pluginName)
+  if (!reg.settingsLinks.includes(key)) {
     reg.settingsLinks.push(key)
-    pluginRegistrations.set(pluginName, reg)
+    setReg(pluginName, reg)
   }
-  pluginSettingsLinks.sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
 }
 
 /**
@@ -151,13 +141,12 @@ export function registerPluginSettingsLink(link: SettingsLink, pluginName: strin
 export function registerDndCollection(collection: DndCollection, pluginName: string): void {
   const idx = pluginDndCollections.findIndex((c) => c.id === collection.id)
   if (idx >= 0) {
-    // Idempotent under HMR: replace in place (last wins) instead of warning
     pluginDndCollections[idx] = collection
   } else {
     pluginDndCollections.push(collection)
-    const reg = pluginRegistrations.get(pluginName) ?? { sections: [], pages: [], widgets: [], navItems: [], settingsLinks: [], dndCollections: [] }
+    const reg = getReg(pluginName)
     reg.dndCollections.push(collection.id)
-    pluginRegistrations.set(pluginName, reg)
+    setReg(pluginName, reg)
   }
 }
 
@@ -169,10 +158,11 @@ export function getDndCollections(): DndCollection[] {
 }
 
 /**
- * Get all registered settings links for a settings section
+ * Get all registered settings links for a settings section.
+ * Delegates to the unified registry.
  */
 export function getSettingsLinks(sectionId: string): SettingsLink[] {
-  return pluginSettingsLinks.filter((l) => l.sectionId === sectionId)
+  return regGetLinks(sectionId)
 }
 
 /**
@@ -185,23 +175,25 @@ export function getPluginSettingsPages(pluginName: string): SettingsPage[] {
   return reg.pages
     .map((key) => {
       const [sectionId, pageId] = key.split('/')
-      return pluginPages.find((p) => p.sectionId === sectionId && p.id === pageId)
+      return regGetPages(sectionId).find((p) => p.id === pageId)
     })
     .filter((p): p is SettingsPage => Boolean(p))
 }
 
 /**
- * Get all registered settings sections (core + plugins)
+ * Get all registered settings sections (core + plugins).
+ * Delegates to the unified registry.
  */
 export function getAllSettingsSections(): SettingsSection[] {
-  return pluginSections
+  return regGetSections()
 }
 
 /**
- * Get all registered settings pages for a section (core + plugins)
+ * Get all registered settings pages for a section (core + plugins).
+ * Delegates to the unified registry.
  */
 export function getAllSettingsPages(sectionId: string): SettingsPage[] {
-  return pluginPages.filter((p) => p.sectionId === sectionId)
+  return regGetPages(sectionId)
 }
 
 /**
@@ -226,42 +218,15 @@ export function getPluginRegistrations(pluginName: string) {
 }
 
 /**
- * Clear all plugin registrations (for testing/hot reload)
+ * Clear all plugin registrations (for testing/hot reload).
+ * Also clears the source's entries in the unified registry.
  */
 export function clearPluginRegistrations(pluginName?: string): void {
   if (pluginName) {
+    regClearSource(pluginName)
     const reg = pluginRegistrations.get(pluginName)
     if (reg) {
-      // Remove sections
-      reg.sections.forEach((id) => {
-        const idx = pluginSections.findIndex((s) => s.id === id)
-        if (idx >= 0) pluginSections.splice(idx, 1)
-      })
-      // Remove pages
-      reg.pages.forEach((key) => {
-        const [sectionId, pageId] = key.split('/')
-        const idx = pluginPages.findIndex((p) => p.sectionId === sectionId && p.id === pageId)
-        if (idx >= 0) pluginPages.splice(idx, 1)
-      })
-      // Remove widgets
-      reg.widgets.forEach((id) => {
-        const idx = pluginWidgets.findIndex((w) => w.id === id)
-        if (idx >= 0) pluginWidgets.splice(idx, 1)
-      })
-      // Remove nav items
-      reg.navItems.forEach((id) => {
-        const idx = pluginNavItems.findIndex((n) => n.id === id)
-        if (idx >= 0) pluginNavItems.splice(idx, 1)
-      })
-      // Remove settings links
-      reg.settingsLinks.forEach((key) => {
-        const [sectionId, targetSectionId, targetPageId] = key.split('/')
-        const idx = pluginSettingsLinks.findIndex(
-          (l) => l.sectionId === sectionId && l.targetSectionId === targetSectionId && (l.targetPageId ?? '') === targetPageId
-        )
-        if (idx >= 0) pluginSettingsLinks.splice(idx, 1)
-      })
-      // Remove dnd collections
+      // Remove DnD collections for this plugin (not in unified registry)
       reg.dndCollections.forEach((id) => {
         const idx = pluginDndCollections.findIndex((c) => c.id === id)
         if (idx >= 0) pluginDndCollections.splice(idx, 1)
@@ -269,12 +234,12 @@ export function clearPluginRegistrations(pluginName?: string): void {
       pluginRegistrations.delete(pluginName)
     }
   } else {
-    // Clear all
-    pluginSections.length = 0
-    pluginPages.length = 0
+    // Clear all sources in the unified registry
+    for (const pluginName of pluginRegistrations.keys()) {
+      regClearSource(pluginName)
+    }
     pluginWidgets.length = 0
     pluginNavItems.length = 0
-    pluginSettingsLinks.length = 0
     pluginDndCollections.length = 0
     pluginRegistrations.clear()
   }

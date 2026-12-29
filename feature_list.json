@@ -1,0 +1,83 @@
+{
+  "features": [
+    {
+      "id": "people-module",
+      "title": "People Module",
+      "status": "in_progress",
+      "acceptance_criteria": [
+              "Acceptance criteria: CRUD operations for church members",
+        "Role-based access control",
+        "SMS OTP login integration",
+        "Child safety data fields (WWCC/SMT/SMC)"
+      ],
+      "tags": ["core", "auth", "data"],
+      "depends_on": []
+    },
+    {
+      "id": "auth-module",
+      "title": "Authentication Module",
+      "status": "pending",
+      "acceptance_criteria": [
+        "Email/password login",
+        "Magic link authentication",
+        "Phone/SMS OTP login",
+        "Google OAuth integration",
+        "Admin invitation system"
+      ],
+      "tags": ["auth", "security"],
+      "depends_on": []
+    },
+    {
+      "id": "settings-module",
+      "title": "Settings Module",
+      "status": "pending",
+      "acceptance_criteria": [
+        "Theme customization (color scheme, accent, gray, font, radius)",
+        "Sidebar configuration",
+        "Module toggles",
+        "Panda design system tokens"
+      ],
+      "tags": ["ui", "configuration"],
+      "depends_on": ["auth-module"]
+    },
+    {
+      "id": "module-registry",
+      "title": "Module Registry",
+      "status": "pending",
+      "acceptance_criteria": [
+        "Central typed module registry (registry.ts)",
+        "Auto-wired by create-module scaffold",
+        "Type safety + tree-shakeable",
+        "Module API via public index.ts"
+      ],
+      "tags": ["architecture", "typescript"],
+      "depends_on": []
+    },
+    {
+      "id": "routing",
+      "title": "Routing System",
+      "status": "pending",
+      "acceptance_criteria": [
+        "Core owns src/core/router.tsx",
+        "Modules contribute routes.tsx children",
+        "Lazy-loaded pages with React.lazy",
+        "Module-local migrations"
+      ],
+      "tags": ["routing", "react-router"],
+      "depends_on": ["module-registry"]
+    },
+    {
+      "id": "pwa-offline",
+      "title": "PWA & Offline Support",
+      "status": "pending",
+      "acceptance_criteria": [
+        "vite-plugin-pwa configured",
+        "Workbox for caching",
+        "IndexedDB for people data",
+        "Read-only offline, edits require online"
+      ],
+      "tags": ["pwa", "offline"],
+      "depends_on": ["people-module"]
+    }
+  ]
+}

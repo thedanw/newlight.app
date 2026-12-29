@@ -1,6 +1,6 @@
 'use client'
 import { useRef, useState, useEffect, useCallback } from 'react'
-import { useDrag } from '@use-gesture/react'
+import { animate, motion, useMotionValue } from 'framer-motion'
 import { css } from 'styled-system/css'
 import { NavTile, PullTab, NavProvider, useNavContext, Text } from '@/core/ui'
 import { Settings2, Users, UsersRound, Wrench, CalendarDays, Sun } from 'lucide-react'
@@ -30,9 +30,6 @@ const SIDEBAR_MIN_WIDTH = 90 // px
 const PEEK_WIDTH = 5 // px
 const SNAP_VELOCITY_THRESHOLD = 100 // px/s
 const DRAG_CLICK_THRESHOLD = 6 // px of movement before a press counts as a drag
-// Spring-like easing approximating the spec's 400/35 spring
-const SLIDE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
-const SLIDE_DURATION = '340ms'
 
 // Hamburger (3 lines) → X morph. On open the top line rotates +45deg and the
 // bottom −45deg (forming an X) while the middle line collapses to zero width
@@ -153,78 +150,22 @@ function WaffleSidebarInner() {
 
   // Current translateX (px) for narrow/overlay mode. On wide desktop we
   // ignore this and always pin to 0 (open).
-  const [x, setX] = useState(() =>
-    window.innerWidth >= 1280 ? 0 : -(SIDEBAR_MIN_WIDTH - PEEK_WIDTH),
-  )
-  // Live ref so drag-end can read the current position without stale closures
-  const xRef = useRef(x)
+  const x = useMotionValue(window.innerWidth >= 1280 ? 0 : -(SIDEBAR_MIN_WIDTH - PEEK_WIDTH))
+
+  // Keep x in sync with open state / breakpoint / reduced-motion. While a
+  // drag is live framer drives x 1:1 (we bail), so this only animates the
+  // snap-back spring on release/click. Reduced motion -> instant (no spring).
   useEffect(() => {
-    xRef.current = x
-  }, [x])
-
-  // use-gesture drag handler for the pull tab. Tracking is intentionally NOT
-  // gated on reduced motion: dragging is direct manipulation (an essential
-  // interaction), so the sidebar follows the pointer 1:1 even when the user
-  // prefers reduced motion — positionStyle still disables the release animation
-  // in that case (instant snap).
-  const bindDrag = useDrag(
-    ({ down, offset: [ox], movement: [mx], first, last }) => {
-      if (first) {
-        setIsDragging(true)
-        dragStartTimeRef.current = performance.now()
-        dragMovedRef.current = false
-        // A new press clears any stale post-drag suppression (in case the
-        // release never produced a click, e.g. pointercancel).
-        suppressToggleRef.current = false
-      }
-
-      if (down) {
-        // Mark as a drag once the pointer moves meaningfully (distinguish from click)
-        if (Math.abs(mx) > DRAG_CLICK_THRESHOLD) {
-          dragMovedRef.current = true
-        }
-
-        // `offset` is seeded by `from` with the current resting x, so it is
-        // already the live sidebar position in px. Clamp it so the sidebar can
-        // never be dragged past the fully-open (0) or fully-closed edge.
-        const clampedX = Math.max(closedX, Math.min(openX, ox))
-        xRef.current = clampedX
-        setX(clampedX)
-      }
-
-      if (last) {
-        // Always leave dragging state, even for a plain tap on the tab
-        setIsDragging(false)
-
-        // A press without meaningful movement is a click, not a drag
-        if (!dragMovedRef.current) return
-
-        // Real drag: swallow the click the browser fires after pointerup so it
-        // doesn't toggle the sidebar right back to its pre-drag state.
-        suppressToggleRef.current = true
-
-        // Real velocity in px/s so a fast flick beats the nearest-half rule
-        const elapsedMs = Math.max(performance.now() - dragStartTimeRef.current, 1)
-        const velocity = (mx / elapsedMs) * 1000
-
-        // Snap logic: |velocity| > 100 wins, else nearest half
-        const shouldOpen =
-          Math.abs(velocity) > SNAP_VELOCITY_THRESHOLD
-            ? velocity > 0
-            : xRef.current > (closedX + openX) / 2
-
-        // Sync the NavContext open state with the snap result
-        if (shouldOpen) {
-          setX(openX)
-          open()
-        } else {
-          setX(closedX)
-          close()
-        }
-      }
-    },
-    { axis: 'x', from: () => [xRef.current, 0] },
-  )
+    if (isDragging) return
+    const target = isWide ? openX : isOpen ? openX : closedX
+    if (Math.abs(x.get() - target) < 0.5) return
+    if (reduceMotion) {
+      x.set(target)
+      return
+    }
+    const controls = animate(x, target, { type: 'spring', stiffness: 400, damping: 35 })
+    return () => controls.stop()
+  }, [x, isOpen, isWide, isDragging, closedX, openX, reduceMotion])
 
   // Determine if we're on wide desktop (xl breakpoint)
   const [isWide, setIsWide] = useState(() => window.innerWidth >= 1280)
@@ -290,13 +231,6 @@ function WaffleSidebarInner() {
   const closedX = -(sidebarWidth - PEEK_WIDTH)
   const openX = 0
 
-  // Sync position with open state (also on width/breakpoint changes)
-  useEffect(() => {
-    if (!isDragging) {
-      setX(isOpen ? openX : closedX)
-    }
-  }, [isOpen, isDragging, closedX, openX, isWide])
-
   // Click outside to close (on body)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -343,28 +277,14 @@ function WaffleSidebarInner() {
   }, [close])
 
   // On wide desktop, sidebar is always pinned (ignore open state)
-  const displayX = isWide ? 0 : x
   const effectiveIsOpen = isWide ? true : isOpen
-
-  // Inline transform + spring-like slide; disabled while dragging (1:1
-  // tracking) and on wide desktop / reduced motion (instant).
-  const positionStyle = (translate: number): React.CSSProperties => ({
-    transform: `translateX(${translate}px)`,
-    transition:
-      isWide || isDragging || reduceMotion
-        ? 'none'
-        : `transform ${SLIDE_DURATION} ${SLIDE_EASING}`,
-  })
 
   return (
     <>
-      <div
+      <motion.div
         ref={sidebarRef}
         className={sidebarCss}
-        style={{
-          ...positionStyle(displayX),
-          width: sidebarWidth,
-        }}
+        style={{ x, width: sidebarWidth }}
         role="navigation"
         aria-label="Main navigation"
       >
@@ -407,17 +327,49 @@ function WaffleSidebarInner() {
             )
           })}
         </div>
-      </div>
+      </motion.div>
 
       {/* Pull tab - rendered OUTSIDE the sidebar so overflow:hidden can't crop
           it. The wrapper is fixed at left:0 and shares the sidebar's transform,
           so the tab hugs the sidebar's right edge as it slides. The wrapper is
           pointer-events:none; the tab button re-enables them. */}
       {!isWide && (
-        <div
+        <motion.div
           className={pullTabWrapperCss}
-          style={{ ...positionStyle(displayX), width: sidebarWidth }}
-          {...bindDrag()}
+          style={{ x, width: sidebarWidth }}
+          drag="x"
+          dragConstraints={{ left: closedX, right: openX }}
+          dragElastic={0}
+          dragMomentum={false}
+          onDragStart={() => {
+            setIsDragging(true)
+            dragStartTimeRef.current = performance.now()
+            suppressToggleRef.current = false
+            dragMovedRef.current = false
+          }}
+          onDrag={(_event, info) => {
+            if (Math.abs(info.offset.x) > DRAG_CLICK_THRESHOLD) {
+              dragMovedRef.current = true
+            }
+          }}
+          onDragEnd={(_event, info) => {
+            setIsDragging(false)
+            if (!dragMovedRef.current) return
+            suppressToggleRef.current = true
+            const elapsedMs = Math.max(performance.now() - dragStartTimeRef.current, 1)
+            const velocity = (info.velocity.x / elapsedMs) * 1000
+            const shouldOpen =
+              Math.abs(velocity) > SNAP_VELOCITY_THRESHOLD
+                ? velocity > 0
+                : x.get() > (closedX + openX) / 2
+            if (shouldOpen) {
+              x.set(openX)
+              open()
+            } else {
+              x.set(closedX)
+              close()
+            }
+          }}
         >
           <PullTab
             open={effectiveIsOpen}
@@ -426,7 +378,7 @@ function WaffleSidebarInner() {
           >
             <HamburgerIcon open={effectiveIsOpen} />
           </PullTab>
-        </div>
+        </motion.div>
       )}
     </>
   )

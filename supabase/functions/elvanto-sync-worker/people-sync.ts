@@ -14,9 +14,8 @@ const MAX_PAGES = 200;
 const UPSERT_CHUNK_SIZE = 200;
 // Fallback journey when no track mappings produced updates (DB CHECK journey <> '{}')
 // Resolved to a stage UUID at runtime via loadStageMap; slug is the semantic constant.
-const DEFAULT_JOURNEY = {
-  default: 'contact'
-}
+// No deterministic UUID — stages are created with random UUIDs by JourneySettingsManager.
+const DEFAULT_JOURNEY_SLUG = 'contact'
 // ============================================
 // Elvanto API helpers
 // ============================================
@@ -620,12 +619,12 @@ export async function syncPeople(supabase, apiKey, options = {}) {
           result.itemsFailed++;
           continue;
         }
-        // Resolve the DEFAULT_JOURNEY fallback slug to a stage UUID (migration 20260908200000
+        // Resolve the DEFAULT_JOURNEY_SLUG fallback slug to a stage UUID (migration 20260908200000
         // moved journey_stages PK slug→uuid; every journey value must be a stage id).
         let resolvedJourneyUpdates = journeyUpdates
         if (Object.keys(journeyUpdates).length === 0) {
           const stageMap = await loadStageMap(supabase)
-          const contactId = stageMap.get('contact')
+          const contactId = stageMap.get(DEFAULT_JOURNEY_SLUG)
           if (contactId) {
             resolvedJourneyUpdates = { default: contactId }
           }
@@ -735,9 +734,8 @@ function preparePersonUpsert(person, appRecord, journeyUpdates) {
     // Access
     access_permission: sanitizeAccessPermission(appRecord.access_permission ?? mapAdminToPermission(person.admin)),
     // Journey (DB CHECK journey <> '{}' — always emit a non-empty object)
-    journey: Object.keys(journeyUpdates).length > 0 ? journeyUpdates : {
-      ...DEFAULT_JOURNEY
-    },
+    // Fallback already resolved to a stage UUID before this call.
+    journey: journeyUpdates,
     // Sync metadata
     _synced_at: now,
     _source_modified: person.date_modified,

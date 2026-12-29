@@ -6,11 +6,11 @@
 import type { TypedSupabaseClient } from '@/core/plugins/PluginAPI'
 import { applyMappings, getDateFilterForEntity, updateEntityWatermark, SYNC_ENTITIES } from './mapping-engine'
 import { loadWatermark as _loadWatermark } from './watermark'
+import { loadStageMap } from '../shared'
 
 // Fallback journey when no track mappings produced updates (DB CHECK journey <> '{}')
-// The single value is the UUID of the seeded "contact" journey stage — stable across environments.
-const CONTACT_STAGE_ID = 'a1b2c3d4-0000-4000-8000-000000000001'
-const DEFAULT_JOURNEY: Record<string, string> = { default: CONTACT_STAGE_ID }
+// Resolved to a stage UUID at runtime via loadStageMap; slug is the semantic constant.
+const DEFAULT_JOURNEY_SLUG = 'contact'
 
 // ============================================
 // Types
@@ -228,7 +228,17 @@ export async function syncPeople(
           }
           
           // Prepare upsert data
-          const upsertData = preparePersonUpsert(person, appRecord, journeyUpdates)
+          // Resolve the DEFAULT_JOURNEY fallback slug to a stage UUID (migration 20260908200000
+          // moved journey_stages PK slug→uuid; every journey value must be a stage id).
+          let resolvedJourneyUpdates = journeyUpdates
+          if (Object.keys(journeyUpdates).length === 0) {
+            const stageMap = await loadStageMap(supabase)
+            const contactId = stageMap.get(DEFAULT_JOURNEY_SLUG)
+            if (contactId) {
+              resolvedJourneyUpdates = { default: contactId }
+            }
+          }
+          const upsertData = preparePersonUpsert(person, appRecord, resolvedJourneyUpdates)
           
           // Upsert to Supabase (using service role for sync writes)
           const { error } = await supabase
@@ -367,7 +377,9 @@ function preparePersonUpsert(
     access_permission: sanitizeAccessPermission(appRecord.access_permission ?? mapAdminToPermission(person.admin)),
     
     // Journey (DB CHECK journey <> '{}' — always emit a non-empty object)
-    journey: Object.keys(journeyUpdates).length > 0 ? journeyUpdates : { ...DEFAULT_JOURNEY },
+    // Fallback already resolved to a stage UUID before this call; if still empty,
+    // the DB CHECK will reject — caller must ensure a contact stage exists.
+    journey: journeyUpdates,
     
     // Sync metadata
     _synced_at: now,

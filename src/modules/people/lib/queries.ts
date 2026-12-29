@@ -24,10 +24,30 @@ export async function getCurrentOperatorPermission(): Promise<Person['access_per
 
 export async function createPerson(input: PersonInput): Promise<Person> {
   const now = new Date().toISOString()
+
+  // Ensure journey is non-empty (DB CHECK journey <> '{}'). If empty, resolve
+  // the "contact" stage UUID at runtime — no deterministic UUIDs; stages are
+  // created with random UUIDs by JourneySettingsManager.
+  let journey = input.journey ?? {}
+  if (Object.keys(journey).length === 0) {
+    const { data: stages } = await supabase
+      .from('journey_stages')
+      .select('id, slug')
+      .is('deleted_at', null)
+      .eq('slug', 'contact')
+      .maybeSingle()
+    if (stages?.id) {
+      journey = { default: stages.id }
+    } else {
+      throw new Error('Cannot create person: no "contact" journey stage exists. Create one in Journey settings first.')
+    }
+  }
+
   const { data, error } = await supabase
     .from('people')
     .insert({
       ...input,
+      journey,
       id: crypto.randomUUID(),
       access_permission: 'member_area',
       custom_fields: null,

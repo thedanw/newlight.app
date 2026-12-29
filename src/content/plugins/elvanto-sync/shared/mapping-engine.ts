@@ -379,7 +379,6 @@ export async function loadStageMap(supabase: TypedSupabaseClient): Promise<Map<s
         const { data, error } = await (supabase as any)
             .from('journey_stages')
             .select('id, slug')
-            .is('deleted_at', null)
         if (error) {
             console.error('[MappingEngine] Failed to load journey stages:', error)
             return map

@@ -126,6 +126,11 @@ async function loadStageMap(supabase) {
   }
   return map
 }
+
+/**
+ * Load a map of journey tracks keyed by Elvanto location ID, plus the Sunday Services track ID
+ */
+async function loadJourneyTrackMap(supabase) {
   const byLocation = {};
   let sundayService = null;
   try {
@@ -389,10 +394,9 @@ function evaluateConditionNode(node, record) {
     return 'deleted_privacy_data';
   }
   return 'contact' // Conservative default
-  ;
 }
 
- */ function setNestedValue(obj, path, value) {
+function setNestedValue(obj, path, value) {
   if (!path) return;
   const keys = path.split('.');
   let current = obj;

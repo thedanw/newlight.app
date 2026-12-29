@@ -3,8 +3,8 @@ import { usePluginAPIContext } from '@/core/plugins/PluginAPI'
 import { useState, useMemo } from 'react'
 import { Stack } from 'styled-system/jsx'
 import { createListCollection } from '@ark-ui/react'
-import { ChevronsUpDownIcon, CheckIcon } from 'lucide-react'
-import { triggerElvantoSync } from '../sync/trigger-sync'
+import { ChevronsUpDownIcon, CheckIcon, XIcon, AlertCircleIcon, CheckCircleIcon } from 'lucide-react'
+import { triggerElvantoSync, type SyncTriggerResult } from '../sync/trigger-sync'
 
 /**
  * Schedule Tab — Skeleton (full implementation in Phase 10)
@@ -14,6 +14,8 @@ export function ScheduleTab() {
   const [cronExpression, setCronExpression] = useState('0 2 * * *')
   const [syncDirection, setSyncDirection] = useState<'pull_only' | 'bidirectional'>('pull_only')
   const [loading, setLoading] = useState(false)
+  const [syncResult, setSyncResult] = useState<SyncTriggerResult | null>(null)
+  const [showSyncReport, setShowSyncReport] = useState(false)
 
   const handleSave = async () => {
     setLoading(true)
@@ -31,9 +33,17 @@ export function ScheduleTab() {
 
   const handleSyncNow = async () => {
     setLoading(true)
+    setSyncResult(null)
+    setShowSyncReport(false)
     try {
-      await triggerElvantoSync(supabase, { trigger: 'manual' })
-      toast.success('Sync triggered successfully')
+      const result = await triggerElvantoSync(supabase, { trigger: 'manual' })
+      setSyncResult(result)
+      if (result.success) {
+        toast.success(`Sync complete: ${result.totalProcessed} processed, ${result.totalFailed} failed`)
+      } else {
+        toast.error(`Sync completed with errors: ${result.totalFailed} failed`)
+      }
+      setShowSyncReport(true)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       console.error('[ScheduleTab] Sync trigger error:', message)
@@ -112,6 +122,65 @@ export function ScheduleTab() {
                 Sync Now
               </Button>
             </Stack>
+
+            {syncResult && showSyncReport && (
+              <Card.Root variant={syncResult.success ? 'default' : 'destructive'}>
+                <Card.Header flexDirection="row" justify="space-between" align="center">
+                  <Card.Title>Sync Report</Card.Title>
+                  <Button variant="ghost" size="sm" onClick={() => setShowSyncReport(false)}>
+                    <XIcon size={16} />
+                  </Button>
+                </Card.Header>
+                <Card.Body>
+                  <Stack gap="2">
+                    <Stack flexDirection="row" justify="space-between">
+                      <Text textStyle="sm">Total Processed</Text>
+                      <Text textStyle="sm" fontWeight="semibold">{syncResult.totalProcessed}</Text>
+                    </Stack>
+                    <Stack flexDirection="row" justify="space-between">
+                      <Text textStyle="sm">Total Failed</Text>
+                      <Text textStyle="sm" fontWeight="semibold" color={syncResult.totalFailed > 0 ? 'fg.danger' : 'fg.success'}>
+                        {syncResult.totalFailed}
+                      </Text>
+                    </Stack>
+                    {syncResult.entities && Object.keys(syncResult.entities).length > 0 && (
+                      <>
+                        <Text textStyle="sm" fontWeight="medium">Per-Entity Results</Text>
+                        <Stack gap="1">
+                          {Object.entries(syncResult.entities).map(([entity, res]: [string, any]) => (
+                            <Stack key={entity} flexDirection="row" justify="space-between" textStyle="xs">
+                              <Text color="fg.muted">{entity}</Text>
+                              <Stack flexDirection="row" gap="2" align="center">
+                                <Text color="fg.success">{res.itemsProcessed ?? 0} processed</Text>
+                                {res.itemsFailed && res.itemsFailed > 0 && (
+                                  <Text color="fg.danger">{res.itemsFailed} failed</Text>
+                                )}
+                              </Stack>
+                            </Stack>
+                          ))}
+                        </Stack>
+                      </>
+                    )}
+                    {syncResult.errors && syncResult.errors.length > 0 && (
+                      <>
+                        <Text textStyle="sm" fontWeight="medium">Errors</Text>
+                        <Stack gap="1">
+                          {syncResult.errors.slice(0, 5).map((err, i) => (
+                            <Alert.Root key={i} variant="destructive" textStyle="xs">
+                              <Alert.Icon><AlertCircleIcon size={14} /></Alert.Icon>
+                              <Alert.Description>{err}</Alert.Description>
+                            </Alert.Root>
+                          ))}
+                          {syncResult.errors.length > 5 && (
+                            <Text color="fg.muted" textStyle="xs">... and {syncResult.errors.length - 5} more</Text>
+                          )}
+                        </Stack>
+                      </>
+                    )}
+                  </Stack>
+                </Card.Body>
+              </Card.Root>
+            )}
           </Stack>
         </Card.Body>
       </Card.Root>

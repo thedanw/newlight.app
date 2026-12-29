@@ -7,6 +7,9 @@
  * Last redeploy: 2026-09-23 (secret sync)
  */ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { syncPeople } from './people-sync.ts';
+import { syncHouseholds } from './household-sync.ts';
+import { syncJourney } from './journey-sync.ts';
 // CORS headers - defined inline to avoid import issues
 // Using Bearer token auth (not cookies), so no credentials needed
 const corsHeaders = {
@@ -69,6 +72,14 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '
 // ELVANTO_API_KEY is now read from database (elvanto_settings table)
 // const ELVANTO_API_KEY = Deno.env.get('ELVANTO_API_KEY') || '';
 const ENCRYPTED_SETTINGS_ID = '00000000-0000-0000-0000-000000000001';
+
+// Validate required environment variables at startup
+const MISSING_ENV_VARS: string[] = [];
+if (!SUPABASE_URL) MISSING_ENV_VARS.push('SUPABASE_URL');
+if (!SUPABASE_SERVICE_ROLE_KEY) MISSING_ENV_VARS.push('SUPABASE_SERVICE_ROLE_KEY');
+if (MISSING_ENV_VARS.length > 0) {
+  console.error(`[EdgeFunction] Missing required environment variables: ${MISSING_ENV_VARS.join(', ')}`);
+}
 const SYNC_ORDER = [
   'people_categories',
   'custom_fields',
@@ -373,32 +384,26 @@ async function getCredentials() {
     };
   }
   // 3. Fall back to hardcoded key from .env (for testing)
-  const hardcodedKey = 'IX1kQjG12QHPGmwCSpZkO22vx6ek91B9';
-  console.log('[Sync] Using hardcoded fallback key');
-  return {
-    apiKey: hardcodedKey,
-    error: null
-  };
+  const hardcodedKey = Deno.env.get('ELVANTO_HARDCODED_KEY');
+  if (hardcodedKey) {
+    console.log('[Sync] Using ELVANTO_HARDCODED_KEY from environment/secrets');
+    return {
+      apiKey: hardcodedKey,
+      error: null
+    };
+  }
+  // No credentials available at all
   console.error('[Sync] Could not obtain Elvanto API key (encrypted settings or ELVANTO_API_KEY env)');
   return {
     apiKey: null,
     error: lastCredentialError1
   };
 }
-// Dynamic imports for each entity sync
+// Entity sync functions (statically imported at top of file)
 const entitySyncs = {
-  people: async (supabase, apiKey, options)=>{
-    const { syncPeople } = await import('./people-sync.ts');
-    return syncPeople(supabase, apiKey, options);
-  },
-  households: async (supabase, apiKey, options)=>{
-    const { syncHouseholds } = await import('./household-sync.ts');
-    return syncHouseholds(supabase, apiKey, options);
-  },
-  journey: async (supabase, apiKey, options)=>{
-    const { syncJourney } = await import('./journey-sync.ts');
-    return syncJourney(supabase, apiKey, options);
-  },
+  people: async (supabase, apiKey, options)=>syncPeople(supabase, apiKey, options),
+  households: async (supabase, apiKey, options)=>syncHouseholds(supabase, apiKey, options),
+  journey: async (supabase, apiKey, options)=>syncJourney(supabase, apiKey, options),
   // Placeholder for other entities (mirror tables - read only for MVP)
   people_categories: async ()=>({
       success: true,
@@ -570,15 +575,21 @@ async function runSync(request) {
       response.totalProcessed += result.itemsProcessed;
       response.totalFailed += result.itemsFailed;
       response.errors.push(...result.errors.map((e)=>`${entity}: ${e}`));
-      // Log completion
+      // Log completion (non-fatal if it fails)
       if (historyId) {
-        await logSyncComplete(historyId, entity, result);
+        try {
+          await logSyncComplete(historyId, entity, result);
+        } catch (logErr) {
+          console.error(`[Sync] Failed to log completion for ${entity}:`, logErr);
+        }
       }
-      // Add failed items to dead letter queue
+      // Add failed items to dead letter queue (non-fatal if it fails)
       for (const error of result.errors){
-        await addToDeadLetter(entity, {
-          error
-        }, error);
+        try {
+          await addToDeadLetter(entity, { error }, error);
+        } catch (dlErr) {
+          console.error(`[Sync] Failed to add dead letter for ${entity}:`, dlErr);
+        }
       }
       console.log(`[Sync] ${entity}: ${result.itemsProcessed} processed, ${result.itemsFailed} failed (${durationMs}ms)`);
     } catch (err) {

@@ -317,20 +317,11 @@ interface EntitySyncFn {
   }>
 }
 
-// Dynamic imports for each entity sync
+// Entity sync functions (statically imported at top of file)
 const entitySyncs: Record<string, EntitySyncFn> = {
-  people: async (supabase, apiKey, options) => {
-    const { syncPeople } = await import('./people-sync.ts')
-    return syncPeople(supabase, apiKey, options)
-  },
-  households: async (supabase, apiKey, options) => {
-    const { syncHouseholds } = await import('./household-sync.ts')
-    return syncHouseholds(supabase, apiKey, options)
-  },
-  journey: async (supabase, apiKey, options) => {
-    const { syncJourney } = await import('./journey-sync.ts')
-    return syncJourney(supabase, apiKey, options)
-  },
+  people: async (supabase, apiKey, options) => syncPeople(supabase, apiKey, options),
+  households: async (supabase, apiKey, options) => syncHouseholds(supabase, apiKey, options),
+  journey: async (supabase, apiKey, options) => syncJourney(supabase, apiKey, options),
   // Placeholder for other entities (mirror tables - read only for MVP)
   people_categories: async () => ({ success: true, itemsProcessed: 0, itemsFailed: 0, errors: [], lastDateModified: null }),
   custom_fields: async () => ({ success: true, itemsProcessed: 0, itemsFailed: 0, errors: [], lastDateModified: null }),

@@ -5,7 +5,7 @@
 
 import type { TypedSupabaseClient } from '@/core/plugins/PluginAPI'
 import { applyMappings, getDateFilterForEntity, updateEntityWatermark, SYNC_ENTITIES } from './mapping-engine'
-import { loadWatermark as _loadWatermark } from './watermark'
+import { loadWatermark as _loadWatermark, saveWatermark } from './watermark'
 
 // Fallback journey when no track mappings produced updates (DB CHECK journey <> '{}')
 // The single value is the UUID of the seeded "contact" journey stage — stable across environments.
@@ -270,7 +270,6 @@ export async function syncPeople(
     if (lastDateModified) {
       await updateEntityWatermark(supabase, entity, [], 'date_modified')
       // Manually save with the last date
-      const { saveWatermark } = await import('./watermark')
       await saveWatermark(supabase, entity, lastDateModified, result.itemsProcessed)
       result.lastDateModified = lastDateModified
     }

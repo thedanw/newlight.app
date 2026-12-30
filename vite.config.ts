@@ -60,7 +60,7 @@ export default defineConfig({
             "styled-system/*": fileURLToPath(new URL("../styled-system/*", import.meta.url)),
         },
     },
-    root: "..",
+    root: ".",
     publicDir: "public",
     server: {
         proxy: {

@@ -122,7 +122,8 @@ export async function applyMappings(
     direction: "pull" | "push",
     mappings: FieldMappingRule[],
     locationPairings: LocationTrackPairing[],
-    journeyTrackMap: {sundayService?: string} = {}
+    journeyTrackMap: {sundayService?: string} = {},
+    journeyTransformGroups: any[] = []
 ): Promise<MappingResult> {
     const appRecord: Record<string, any> = {};
     const journeyUpdates: Record<string, string> = {};
@@ -192,6 +193,12 @@ export async function applyMappings(
         Object.assign(journeyUpdates, locationJourneyUpdates);
     }
 
+    // Handle journey transform groups (new conditional format)
+    if (direction === "pull" && journeyTransformGroups && journeyTransformGroups.length > 0) {
+        const groupJourneyUpdates = applyJourneyTransformGroups(elvantoRecord, journeyTransformGroups);
+        Object.assign(journeyUpdates, groupJourneyUpdates);
+    }
+
     return {appRecord, journeyUpdates, errors};
 }
 
@@ -236,6 +243,103 @@ function computeLocationStage(elvantoRecord: Record<string, any>): string {
         return "deleted_privacy_data";
     }
     return "contact"; // Conservative default
+}
+
+/**
+ * Apply journey transform groups (conditional format) against an Elvanto record.
+ * Returns journey track_id → stage_id updates.
+ */
+function applyJourneyTransformGroups(
+    elvantoRecord: Record<string, any>,
+    transformGroups: any[]
+): Record<string, string> {
+    const updates: Record<string, string> = {};
+
+    for (const group of transformGroups) {
+        if (!evaluateJourneyGroupConditions(group, elvantoRecord)) continue;
+
+        for (const transform of group.transforms ?? []) {
+            if (transform.trackId && transform.stageId) {
+                updates[transform.trackId] = transform.stageId;
+            }
+        }
+    }
+
+    return updates;
+}
+
+/**
+ * Evaluate journey transform group conditions against an Elvanto record.
+ * Supports field: category | demographic | location | status_contact | status_archived
+ * Operators: equals | not_equals | contains (case-insensitive)
+ * Logic: AND | OR | XOR between conditions
+ */
+function evaluateJourneyGroupConditions(group: any, elvantoRecord: Record<string, any>): boolean {
+    if (!group.conditions || group.conditions.length === 0) return true;
+
+    let result = evaluateJourneyCondition(group.conditions[0], elvantoRecord);
+
+    for (let i = 1; i < group.conditions.length; i++) {
+        const conditionResult = evaluateJourneyCondition(group.conditions[i], elvantoRecord);
+        const logic = group.conditions[i].logic || "AND";
+
+        if (logic === "AND") {
+            result = result && conditionResult;
+        } else if (logic === "OR") {
+            result = result || conditionResult;
+        } else if (logic === "XOR") {
+            result = (result || conditionResult) && !(result && conditionResult);
+        }
+    }
+
+    return result;
+}
+
+function evaluateJourneyCondition(condition: any, elvantoRecord: Record<string, any>): boolean {
+    let fieldValues: any[] = [];
+
+    if (condition.field === "category") {
+        fieldValues = [elvantoRecord.category_id];
+        if (elvantoRecord.category_name) fieldValues.push(elvantoRecord.category_name);
+    } else if (condition.field === "demographic") {
+        const demographics = elvantoRecord.demographics?.demographic;
+        if (Array.isArray(demographics)) {
+            for (const d of demographics) {
+                if (d?.id) fieldValues.push(d.id);
+                if (d?.name) fieldValues.push(d.name);
+            }
+        }
+    } else if (condition.field === "location") {
+        const locations = elvantoRecord.locations?.location;
+        if (Array.isArray(locations)) {
+            for (const l of locations) {
+                if (l?.id) fieldValues.push(l.id);
+                if (l?.name) fieldValues.push(l.name);
+            }
+        }
+    } else if (condition.field === "status_contact") {
+        fieldValues = [elvantoRecord.contact === 1 ? "1" : "0"];
+    } else if (condition.field === "status_archived") {
+        fieldValues = [(elvantoRecord.archived === 1 || elvantoRecord.deceased === 1) ? "1" : "0"];
+    }
+
+    fieldValues = fieldValues.filter((v) => v !== null && v !== undefined);
+    if (fieldValues.length === 0) return false;
+
+    const checkValue = (val: any): boolean => {
+        const conditionValue = String(condition.value);
+        const valStr = String(val);
+        if (condition.operator === "equals") {
+            return valStr.toLowerCase() === conditionValue.toLowerCase();
+        } else if (condition.operator === "not_equals") {
+            return valStr.toLowerCase() !== conditionValue.toLowerCase();
+        } else if (condition.operator === "contains") {
+            return valStr.toLowerCase().includes(conditionValue.toLowerCase());
+        }
+        return false;
+    };
+
+    return fieldValues.some(checkValue);
 }
 
 function setNestedValue(obj: Record<string, any>, path: string, value: any): void {

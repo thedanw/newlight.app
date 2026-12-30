@@ -1,4 +1,4 @@
-# GitHub Copilot — newlight.app
+﻿# GitHub Copilot — newlight.app
 
 Follow `AGENTS.md` for project context and harness scorecard compliance.
 
@@ -59,6 +59,8 @@ bash scripts/validate-harness.sh .
 - 🎯 Scope: 20/20 — feature status tracking, acceptance criteria, one-feature-at-a-time rules, file patterns
 - 🔁 Lifecycle: 20/20 — bootstrap script, session workflow, handoff checklist, startup pointers
 
+---
+
 <!-- hacklm-memory:start -->
 ## Memory-Augmented Context
 
@@ -85,11 +87,13 @@ Call `storeMemory` (with a kebab-case `slug`) when:
 Same slug = update, not duplicate.
 
 ### Writing Style for Memory Entries
+
 Hemingway style. Short sentences. No jargon. No filler. Be blunt.
 Bad: "The system employs an asynchronous locking mechanism to serialise concurrent write operations."
 Good: "Use a lock before writing. One write at a time."
 
 ### Categories
+
 | Category | Use for |
 |----------|---------|
 | Instruction | How to behave |

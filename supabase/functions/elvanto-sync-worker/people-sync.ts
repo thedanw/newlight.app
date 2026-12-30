@@ -113,7 +113,7 @@ async function loadFieldMappings(supabase) {
 async function loadStageMap(supabase) {
   const map = new Map()
   try {
-    const { data, error } = await supabase.from('journey_stages').select('id, slug').is('deleted_at', null)
+    const { data, error } = await supabase.from('journey_stages').select('id, slug')
     if (error) {
       console.error('[PeopleSync] Failed to load journey stages:', error)
       return map

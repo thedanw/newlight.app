@@ -376,7 +376,7 @@ export function getSyncEntityConfig(entity: string): SyncEntityConfig | undefine
 export async function loadStageMap(supabase: TypedSupabaseClient): Promise<Map<string, string>> {
     const map = new Map<string, string>();
     try {
-        const {data, error} = await (supabase as any).from("journey_stages").select("id, slug").is("deleted_at", null);
+        const {data, error} = await (supabase as any).from("journey_stages").select("id, slug");
         if (error) {
             console.error("[MappingEngine] Failed to load journey stages:", error);
             return map;

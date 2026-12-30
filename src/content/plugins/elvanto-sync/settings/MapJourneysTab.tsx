@@ -102,7 +102,6 @@ export function MapJourneysTab() {
       const { data: stages } = await supabase
         .from('journey_stages')
         .select('id, label')
-        .is('deleted_at', null)
       if (stages) {
         setJourneyStages(stages.map(s => ({ id: s.id, label: s.label })))
       }

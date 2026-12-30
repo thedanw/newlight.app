@@ -107,7 +107,7 @@ async function loadFieldMappings(supabase) {
 async function loadStageMap(supabase) {
     const map = new Map();
     try {
-        const {data, error} = await supabase.from("journey_stages").select("id, slug").is("deleted_at", null);
+        const {data, error} = await supabase.from("journey_stages").select("id, slug");
         if (error) {
             console.error("[PeopleSync] Failed to load journey stages:", error);
             return map;
@@ -310,14 +310,22 @@ function evaluateConditionNode(node, record) {
     }
     // Resolve any slug-valued journey entries to stage UUIDs (migration 20260908200000
     // moved journey_stages PK slug→uuid, so every journey value must be a stage id).
+    // Values that are already UUIDs are kept as-is.
     if (Object.keys(journeyUpdates).length > 0) {
         const stageMap = await loadStageMap(supabase);
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         for (const [trackId, stageValue] of Object.entries(journeyUpdates)) {
-            if (stageValue && typeof stageValue === "string" && stageMap.has(stageValue)) {
-                journeyUpdates[trackId] = stageMap.get(stageValue)!;
-            } else if (stageValue && typeof stageValue === "string" && !stageMap.has(stageValue)) {
-                // Unknown slug — skip rather than write an orphan UUID
-                delete journeyUpdates[trackId];
+            if (stageValue && typeof stageValue === "string") {
+                if (uuidRegex.test(stageValue)) {
+                    // Already a stage UUID — keep as-is
+                    continue;
+                }
+                if (stageMap.has(stageValue)) {
+                    journeyUpdates[trackId] = stageMap.get(stageValue)!;
+                } else {
+                    // Unknown slug — skip rather than write an orphan UUID
+                    delete journeyUpdates[trackId];
+                }
             }
         }
     }
@@ -459,6 +467,21 @@ async function loadLocationPairings(supabase) {
     return Array.isArray(data?.value) ? data.value : [];
 }
 
+async function loadCategoryNameMap(apiKey) {
+    try {
+        const data = await elvantoRequest(apiKey, "people/categories/getAll", {});
+        const categories = data?.categories?.category ?? [];
+        const map = new Map();
+        for (const c of categories) {
+            if (c?.id && c?.name) map.set(c.id, c.name);
+        }
+        return map;
+    } catch (err) {
+        console.error("[PeopleSync] Failed to load categories:", err);
+        return new Map();
+    }
+}
+
 async function loadCategoryDemographicTrackStageMappings(supabase) {
     const {data, error} = await supabase
     .from("elvanto_sync_config")
@@ -505,9 +528,9 @@ function evaluateJourneyCondition(condition, elvantoRecord) {
     if (condition.field === "category") {
         fieldValue = elvantoRecord.category_id;
         fieldValues = [fieldValue];
-        // Also check category name if available
-        if (elvantoRecord.category?.name) {
-            fieldValues.push(elvantoRecord.category.name);
+        // Also check category name (enriched from category lookup)
+        if (elvantoRecord.category_name) {
+            fieldValues.push(elvantoRecord.category_name);
         }
     } else if (condition.field === "demographic") {
         const demographics = elvantoRecord.demographics?.demographic;
@@ -544,12 +567,14 @@ function evaluateJourneyCondition(condition, elvantoRecord) {
     if (fieldValues.length === 0) return false;
 
     const checkValue = (val) => {
+        const conditionValue = String(condition.value);
+        const valStr = String(val);
         if (condition.operator === "equals") {
-            return String(val) === String(condition.value);
+            return valStr.toLowerCase() === conditionValue.toLowerCase();
         } else if (condition.operator === "not_equals") {
-            return String(val) !== String(condition.value);
+            return valStr.toLowerCase() !== conditionValue.toLowerCase();
         } else if (condition.operator === "contains") {
-            return String(val).toLowerCase().includes(String(condition.value).toLowerCase());
+            return valStr.toLowerCase().includes(conditionValue.toLowerCase());
         }
         return false;
     };
@@ -614,6 +639,7 @@ export async function syncPeople(supabase, apiKey, options = {}) {
         const statusStageOverrides = await loadStatusStageOverrides(supabase);
         const journeyTransformGroups = await loadJourneyTransformGroups(supabase);
         const journeyTrackMap = await loadJourneyTrackMap(supabase);
+        const categoryNameMap = await loadCategoryNameMap(apiKey);
 
         // Determine sync mode: incremental (using people/search) or full scan (people/getAll)
         const fullScan = options.fullScan === true;
@@ -667,6 +693,10 @@ export async function syncPeople(supabase, apiKey, options = {}) {
         }
         for (const person of people) {
             try {
+                // Enrich person with category name for journey condition matching
+                if (categoryNameMap && person.category_id) {
+                    person.category_name = categoryNameMap.get(person.category_id) || null;
+                }
                 // Apply field mappings
                 const {appRecord, journeyUpdates, errors} = await applyMappings(
                     supabase,

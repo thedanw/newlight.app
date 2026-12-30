@@ -173,6 +173,7 @@ export async function syncPeople(
         const mappings = await loadFieldMappings(supabase);
         const locationPairings = await loadLocationPairings(supabase);
         const journeyTrackMap = await loadJourneyTrackMap(supabase);
+        const journeyTransformGroups = await loadJourneyTransformGroups(supabase);
 
         // Determine date filter for incremental sync
         let dateFilter: string | null = null;
@@ -214,7 +215,8 @@ export async function syncPeople(
                         "pull",
                         mappings,
                         locationPairings,
-                        journeyTrackMap
+                        journeyTrackMap,
+                        journeyTransformGroups
                     );
 
                     if (errors.length) {
@@ -323,6 +325,16 @@ async function loadJourneyTrackMap(supabase: TypedSupabaseClient): Promise<{sund
         console.error("[PeopleSync] Error loading journey tracks:", err);
     }
     return {sundayService};
+}
+
+async function loadJourneyTransformGroups(supabase: TypedSupabaseClient): Promise<any[]> {
+    const {data} = await (supabase as any)
+    .from("elvanto_sync_config")
+    .select("value")
+    .eq("key", "elvanto-sync_journey_transform_groups")
+    .maybeSingle();
+
+    return (data?.value as any[]) ?? [];
 }
 
 function preparePersonUpsert(

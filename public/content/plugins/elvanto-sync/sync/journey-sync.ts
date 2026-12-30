@@ -49,6 +49,9 @@ export async function syncJourney(
         const categories = await client.getCategories();
         const categoryNameMap = new Map(categories.map((c) => [c.id, c.name]));
 
+        // Load journey transform groups (conditional format)
+        const journeyTransformGroups = await loadJourneyTransformGroups(supabase);
+
         // Determine date filter
         let dateFilter: string | null = null;
         if (!options.fullScan) {
@@ -89,8 +92,14 @@ export async function syncJourney(
 
             for (const person of people) {
                 try {
-                    // Compute journey updates for this person (stage values are canonical slugs)
-                    const journeyUpdates = computeJourneyUpdates(person, categoryNameMap, trackIds, locationPairings);
+                    // Compute journey updates from transform groups (conditional format)
+                    const journeyUpdates = computeJourneyUpdatesFromGroups(
+                        person,
+                        categoryNameMap,
+                        trackIds,
+                        locationPairings,
+                        journeyTransformGroups
+                    );
 
                     if (Object.keys(journeyUpdates).length === 0) {
                         // No journey tracks to update for this person
@@ -100,13 +109,21 @@ export async function syncJourney(
                     // Resolve stage slugs to stage UUIDs (migration 20260908200000 moved
                     // journey_stages PK slug→uuid; stages created through JourneySettingsManager
                     // carry random UUIDs, so hardcoded deterministic UUIDs are no longer valid).
+                    // Values that are already UUIDs are kept as-is.
                     const stageMap = await loadStageMap(supabase);
+                    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
                     for (const [trackId, stageValue] of Object.entries(journeyUpdates)) {
-                        if (stageValue && typeof stageValue === "string" && stageMap.has(stageValue)) {
-                            journeyUpdates[trackId] = stageMap.get(stageValue)!;
-                        } else if (stageValue && typeof stageValue === "string" && !stageMap.has(stageValue)) {
-                            // Unknown slug — skip rather than write an orphan UUID
-                            delete journeyUpdates[trackId];
+                        if (stageValue && typeof stageValue === "string") {
+                            if (uuidRegex.test(stageValue)) {
+                                // Already a stage UUID — keep as-is
+                                continue;
+                            }
+                            if (stageMap.has(stageValue)) {
+                                journeyUpdates[trackId] = stageMap.get(stageValue)!;
+                            } else {
+                                // Unknown slug — skip rather than write an orphan UUID
+                                delete journeyUpdates[trackId];
+                            }
                         }
                     }
                     if (Object.keys(journeyUpdates).length === 0) {
@@ -263,9 +280,119 @@ function computeLocationStage(person: ElvantoPerson): string {
     return "contact"; // Conservative default
 }
 
+/**
+ * Compute journey updates from transform groups (conditional format).
+ * Returns journey track_id → stage_id updates.
+ */
+function computeJourneyUpdatesFromGroups(
+    person: ElvantoPerson,
+    categoryNameMap: Map<string, string>,
+    trackIds: TrackIds,
+    locationPairings: LocationTrackPairing[],
+    transformGroups: any[]
+): Record<string, string> {
+    const updates: Record<string, string> = {};
+
+    // Enrich person with category name for condition matching
+    const enrichedRecord: Record<string, any> = {...person};
+    if (categoryNameMap && person.category_id) {
+        enrichedRecord.category_name = categoryNameMap.get(person.category_id) || null;
+    }
+
+    for (const group of transformGroups) {
+        if (!evaluateJourneyGroupConditions(group, enrichedRecord)) continue;
+
+        for (const transform of group.transforms ?? []) {
+            if (transform.trackId && transform.stageId) {
+                updates[transform.trackId] = transform.stageId;
+            }
+        }
+    }
+
+    return updates;
+}
+
+function evaluateJourneyGroupConditions(group: any, record: Record<string, any>): boolean {
+    if (!group.conditions || group.conditions.length === 0) return true;
+
+    let result = evaluateJourneyCondition(group.conditions[0], record);
+
+    for (let i = 1; i < group.conditions.length; i++) {
+        const conditionResult = evaluateJourneyCondition(group.conditions[i], record);
+        const logic = group.conditions[i].logic || "AND";
+
+        if (logic === "AND") {
+            result = result && conditionResult;
+        } else if (logic === "OR") {
+            result = result || conditionResult;
+        } else if (logic === "XOR") {
+            result = (result || conditionResult) && !(result && conditionResult);
+        }
+    }
+
+    return result;
+}
+
+function evaluateJourneyCondition(condition: any, record: Record<string, any>): boolean {
+    let fieldValues: any[] = [];
+
+    if (condition.field === "category") {
+        fieldValues = [record.category_id];
+        if (record.category_name) fieldValues.push(record.category_name);
+    } else if (condition.field === "demographic") {
+        const demographics = record.demographics?.demographic;
+        if (Array.isArray(demographics)) {
+            for (const d of demographics) {
+                if (d?.id) fieldValues.push(d.id);
+                if (d?.name) fieldValues.push(d.name);
+            }
+        }
+    } else if (condition.field === "location") {
+        const locations = record.locations?.location;
+        if (Array.isArray(locations)) {
+            for (const l of locations) {
+                if (l?.id) fieldValues.push(l.id);
+                if (l?.name) fieldValues.push(l.name);
+            }
+        }
+    } else if (condition.field === "status_contact") {
+        fieldValues = [record.contact === 1 ? "1" : "0"];
+    } else if (condition.field === "status_archived") {
+        fieldValues = [(record.archived === 1 || record.deceased === 1) ? "1" : "0"];
+    }
+
+    fieldValues = fieldValues.filter((v) => v !== null && v !== undefined);
+    if (fieldValues.length === 0) return false;
+
+    const checkValue = (val: any): boolean => {
+        const conditionValue = String(condition.value);
+        const valStr = String(val);
+        if (condition.operator === "equals") {
+            return valStr.toLowerCase() === conditionValue.toLowerCase();
+        } else if (condition.operator === "not_equals") {
+            return valStr.toLowerCase() !== conditionValue.toLowerCase();
+        } else if (condition.operator === "contains") {
+            return valStr.toLowerCase().includes(conditionValue.toLowerCase());
+        }
+        return false;
+    };
+
+    return fieldValues.some(checkValue);
+}
+
 // ============================================
 // Helper Functions
 // ============================================
+
+async function loadJourneyTransformGroups(supabase: TypedSupabaseClient): Promise<any[]> {
+    const {data} = await (supabase as any)
+    .from("elvanto_sync_config")
+    .select("value")
+    .eq("key", "elvanto-sync_journey_transform_groups")
+    .maybeSingle();
+
+    return (data?.value as any[]) ?? [];
+}
 
 async function loadLocationPairings(supabase: TypedSupabaseClient): Promise<LocationTrackPairing[]> {
     const {data} = await (supabase as any)

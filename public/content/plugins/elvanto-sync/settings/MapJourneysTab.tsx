@@ -156,10 +156,7 @@ export function MapJourneysTab() {
             }
             setIsDirty(false);
 
-            const {data: tracks} = await supabase
-            .from("journey_tracks")
-            .select("id, name, elvanto_location_id")
-            .is("deleted_at", null);
+            const {data: tracks} = await supabase.from("journey_tracks").select("id, name, elvanto_location_id");
 
             if (tracks) {
                 setJourneyTracks(tracks);

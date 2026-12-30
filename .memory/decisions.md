@@ -8,3 +8,5 @@ Architectural commitments made in this project.
 - [journey-stages-deleted-at-400-fix] Remove .is('deleted_at', null) from journey_stages queries — table has no deleted_at column (only id, slug, label, color, sort_order, is_terminal). Affected MapJourneysTab.tsx and mapping-engine.ts in both src/ and public/ copies.
 
 - [edge-function-dynamic-import-fix] Replace dynamic await import() calls in edge-function.ts entitySyncs with direct calls to statically imported functions (syncPeople, syncHouseholds, syncJourney). Dynamic imports fail at Supabase Edge Function runtime. Applied to both src/ and public/ copies.
+
+- [journey-transform-groups-sync-fix] Fixed journey transform groups not being applied during sync. Root causes: (1) category condition matched UUID instead of name, (2) slug→UUID resolution deleted already-UUID stage values, (3) location matching was case-sensitive, (4) journey-sync.ts and people-sync.ts ignored journey_transform_groups config. Fixed in edge function people-sync.ts, shared mapping-engine.ts, browser people-sync.ts, and journey-sync.ts.
